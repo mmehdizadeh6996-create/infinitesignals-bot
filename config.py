@@ -24,6 +24,7 @@ SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "900"))  # seconds
 SYMBOL_COOLDOWN_HOURS = 12
 SIGNAL_MAX_AGE_HOURS = 72
 PAYMENT_TTL_MIN = 60
+PAYMENT_GRACE_HOURS = 24  # expired requests are still matched this long (late transfers, downtime)
 
 MAJORS = [
     "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "AVAX", "DOT", "LINK", "LTC",

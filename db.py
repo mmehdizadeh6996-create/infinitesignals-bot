@@ -119,16 +119,39 @@ async def pending_payments(ttl_min):
     return await pool.fetch("SELECT * FROM payments WHERE status='pending'")
 
 
+async def matchable_payments(ttl_min, grace_h):
+    """Pending requests plus recently expired ones: a transfer may confirm late, or arrive while the bot is down."""
+    await pending_payments(ttl_min)
+    return await pool.fetch(
+        "SELECT * FROM payments WHERE status='pending' "
+        "OR (status='expired' AND created_at > now() - make_interval(hours=>$1))", grace_h)
+
+
 async def txid_used(txid):
     return bool(await pool.fetchval("SELECT 1 FROM payments WHERE txid=$1", txid))
 
 
-async def mark_paid(pid, txid):
-    res = await pool.execute("UPDATE payments SET status='paid', txid=$2 WHERE id=$1 AND status='pending'", pid, txid)
-    if res.endswith("1"):  # count a promo use only once the payment is confirmed
-        await pool.execute(
-            "UPDATE promo_codes SET used = used + 1 WHERE code = (SELECT promo_code FROM payments WHERE id=$1)", pid)
-    return res
+# One statement, so it is atomic: only the caller that flips the row to 'paid' extends the subscription
+# and counts the promo use. A second caller finds no row to update.
+SETTLE_SQL = """
+WITH paid AS (
+    UPDATE payments SET status='paid', txid=$2 WHERE id=$1 AND status IN ('pending','expired')
+    RETURNING user_id, promo_code
+), promo AS (
+    UPDATE promo_codes SET used = used + 1 WHERE code = (SELECT promo_code FROM paid)
+)
+UPDATE users SET sub_end = GREATEST(now(), COALESCE(sub_end, now())) + make_interval(days=>$3)
+WHERE id = (SELECT user_id FROM paid)
+RETURNING sub_end
+"""
+
+
+async def settle_payment(pid, txid, days):
+    """Marks a payment paid and activates it. Returns the new sub_end, or None if there was nothing to do."""
+    try:
+        return await pool.fetchval(SETTLE_SQL, pid, txid, days)
+    except asyncpg.UniqueViolationError:  # this transfer already paid another request
+        return None
 
 
 async def get_payment(pid):

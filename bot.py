@@ -146,17 +146,18 @@ async def buy_cb(c: CallbackQuery):
     code, pct = await growth.user_discount(c.from_user.id)
     p = await payments.new_payment(c.from_user.id, plan, pct, code)
     watch_payments()
-    amount = p["amount_micro"] / 1_000_000
+    amount = payments.fmt_amount(p["amount_micro"])
     disc = f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else ""
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")]])
     await c.message.answer(
         f"🧾 <b>{PLANS[plan]['title']} plan</b>\n{disc}\n"
         f"Send exactly this amount to the address below:\n\n"
-        f"💰 Amount: <code>{amount:.2f}</code> USDT\n"
+        f"💰 Amount: <code>{amount}</code> USDT\n"
         f"🌐 Network: <b>TRON (TRC20)</b>\n"
         f"📬 Address:\n<code>{WALLET}</code>\n\n"
-        f"⚠️ The amount must match <b>exactly</b> (the extra cents identify your payment).\n"
+        f"⚠️ The amount <b>received</b> must match <b>exactly</b> (the extra cents identify your payment). "
+        f"If your exchange takes its fee out of the amount, add the fee on top.\n"
         f"⏳ This request is valid for {PAYMENT_TTL_MIN} minutes. Your subscription activates "
         f"automatically once the network confirms the transfer.",
         reply_markup=kb)
@@ -172,10 +173,12 @@ async def check_cb(c: CallbackQuery):
     except Exception:
         log.exception("payment check")
     p = await db.get_payment(pid)
+    if p and p["user_id"] != c.from_user.id:
+        return await c.answer()
     if p and p["status"] == "paid":
         await c.answer("✅ Payment confirmed", show_alert=True)
     elif p and p["status"] == "expired":
-        await c.answer("⌛️ This request has expired. Please choose a plan again.", show_alert=True)
+        await c.answer("⌛️ This request has expired. Already sent it? It still activates automatically if it arrives within 24h.", show_alert=True)
     else:
         await c.answer("No transaction found yet. Please check again in a few minutes.", show_alert=True)
 
@@ -400,7 +403,7 @@ async def main():
         raise SystemExit("BOT_TOKEN is not set")
     await db.init()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)
     for loop in (scanner, tracker_loop, payment_loop):
         asyncio.create_task(loop(bot))
     await dp.start_polling(bot)
