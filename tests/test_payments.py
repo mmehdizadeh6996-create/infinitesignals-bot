@@ -1,0 +1,90 @@
+import asyncio
+import datetime as dt
+import unittest
+from unittest import mock
+
+import payments
+from config import USDT_CONTRACT, WALLET
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+class FakeDb:
+    def __init__(self):
+        self.rows, self.settled, self.used = [], [], set()
+
+    async def matchable_payments(self, ttl, grace):
+        await asyncio.sleep(0.001)
+        return [dict(r) for r in self.rows if r["status"] != "paid"]
+
+    async def create_payment(self, uid, plan, amount, promo, pct):
+        row = dict(id=len(self.rows) + 1, user_id=uid, plan=plan, amount_micro=amount, promo_code=promo,
+                   discount_pct=pct, status="pending", created_at=now())
+        self.rows.append(row)
+        return row
+
+    async def txid_used(self, txid):
+        return txid in self.used
+
+    async def settle_payment(self, pid, txid, days):
+        row = self.rows[pid - 1]
+        if row["status"] == "paid":
+            return None
+        row["status"] = "paid"
+        self.used.add(txid)
+        self.settled.append(pid)
+        return now() + dt.timedelta(days=days)
+
+
+class Bot:
+    async def send_message(self, *a):
+        pass
+
+
+def tx(amount, txid, kind="Transfer", offset=60, contract=USDT_CONTRACT):
+    return dict(type=kind, to=WALLET, value=str(amount), transaction_id=txid,
+                block_timestamp=int((now().timestamp() + offset) * 1000), token_info={"address": contract})
+
+
+class Payments(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db, self.txs = FakeDb(), []
+
+        async def transfers(session, since):
+            return self.txs
+
+        for p in (mock.patch.object(payments, "db", self.db), mock.patch.object(payments, "_transfers", transfers),
+                  mock.patch.object(payments, "_new_lock", asyncio.Lock()),
+                  mock.patch.object(payments, "_process_lock", asyncio.Lock())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def test_amounts_are_unique_and_requests_reused(self):
+        a, b = await asyncio.gather(payments.new_payment(1, "1m"), payments.new_payment(2, "1m"))
+        self.assertNotEqual(a["amount_micro"], b["amount_micro"])
+        self.assertEqual((await payments.new_payment(1, "1m"))["id"], a["id"])
+        many = [(await payments.new_payment(100 + i, "1m"))["amount_micro"] for i in range(130)]
+        self.assertEqual(len(set(many)), 130)
+
+    async def test_only_real_transfers_activate_once(self):
+        p = await payments.new_payment(1, "1m")
+        self.txs = [tx(p["amount_micro"], "a", kind="Approval"), tx(p["amount_micro"], "b", contract="Tfake")]
+        self.assertEqual(await payments.process(Bot()), 0)
+        self.txs.append(tx(p["amount_micro"], "c"))
+        done = await asyncio.gather(payments.process(Bot()), payments.process(Bot()))
+        self.assertEqual((sum(done), self.db.settled), (1, [p["id"]]))
+
+    async def test_late_window(self):
+        p = await payments.new_payment(1, "1m")
+        p = self.db.rows[0]
+        p.update(status="expired", created_at=now() - dt.timedelta(hours=30))
+        self.txs = [tx(p["amount_micro"], "late")]
+        self.assertEqual(await payments.process(Bot()), 0)
+        p["created_at"] = now() - dt.timedelta(hours=3)
+        self.assertEqual(await payments.process(Bot()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

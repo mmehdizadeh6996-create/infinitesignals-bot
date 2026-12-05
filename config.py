@@ -9,7 +9,8 @@ WALLET = os.getenv("USDT_WALLET", "TGxbTVemMshonvKXxvKgo5yEkPQJgTjREN")
 TRONGRID_API_KEY = os.getenv("TRONGRID_API_KEY", "")
 USDT_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
-TRIAL_DAYS = 3
+TRIAL_DAYS = int(os.getenv("TRIAL_DAYS", "7"))
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")  # shown by /support when set
 
 # Prices in USDT (can be overridden with environment variables)
 PLANS = {
@@ -18,9 +19,11 @@ PLANS = {
     "12m": {"title": "1 Year", "days": 365, "price": int(os.getenv("PRICE_12M", "999"))},
 }
 
-MAX_DAILY_SIGNALS = int(os.getenv("MAX_DAILY_SIGNALS", "5"))  # max signals per 24h
+MAX_DAILY_SIGNALS = int(os.getenv("MAX_DAILY_SIGNALS", "2"))  # max signals per 24h
 MIN_SCORE = int(os.getenv("MIN_SCORE", "6"))  # minimum score out of 8
 SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "900"))  # seconds
+SL_ATR = float(os.getenv("SL_ATR", "2.0"))  # stop distance in ATRs; targets scale with it
+BTC_FILTER = os.getenv("BTC_FILTER", "1") != "0"  # only trade in the direction of the BTC 4H trend
 SYMBOL_COOLDOWN_HOURS = 12
 SIGNAL_MAX_AGE_HOURS = 72
 PAYMENT_TTL_MIN = 60

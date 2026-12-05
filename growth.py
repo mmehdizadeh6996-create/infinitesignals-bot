@@ -170,7 +170,8 @@ def plans_markup(pct: int = 0) -> InlineKeyboardMarkup:
     rows = []
     for k, p in PLANS.items():
         price = money(discounted_micro(p["price"], pct) / 1_000_000)
-        label = f"{p['title']} — {price} USDT" + (f" (−{pct}%)" if pct else "")
+        save = round((1 - p["price"] / (PLANS["1m"]["price"] * p["days"] / 30)) * 100)
+        label = f"{p['title']} — {price} USDT" + (f" (−{pct}%)" if pct else f" (save {save}%)" if save > 0 else "")
         rows.append([InlineKeyboardButton(text=label, callback_data=f"buy:{k}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -302,7 +303,7 @@ async def render_segments():
         "<b>Tap a stage below</b>, then send your message text. You get a preview and the "
         "recipient count, then confirm. Start the text with <code>code=WELCOME20</code> to add an "
         "“Apply code” button.\n\n"
-        "Or type it: <code>/msg no_checkout code=WELCOME20 Your 3 days are over. Get 20% off.</code>")
+        "Or type it: <code>/msg no_checkout code=WELCOME20 Your trial is over. Get 20% off.</code>")
     pick = [InlineKeyboardButton(text=f"{title} ({c[k]})", callback_data=f"seg:pick:{k}")
             for k, (title, _) in SEGMENTS.items()]
     rows = [pick[i:i + 2] for i in range(0, len(pick), 2)]
