@@ -27,7 +27,9 @@ BTC_FILTER = os.getenv("BTC_FILTER", "1") != "0"  # only trade in the direction 
 SYMBOL_COOLDOWN_HOURS = 12
 SIGNAL_MAX_AGE_HOURS = 72
 PAYMENT_TTL_MIN = 60
-PAYMENT_GRACE_HOURS = 24  # expired requests are still matched this long (late transfers, downtime)
+PAYMENT_GRACE_HOURS = 24  # a transfer sent this long after a request still counts (late transfers, downtime)
+DISCOUNT_GRACE_HOURS = 2  # shorter for discounted requests, so an ended offer cannot be used a day later
+LOOKBACK_EXTRA_HOURS = 24  # keep checking this much longer, to see an in-time transfer late
 
 MAJORS = [
     "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "AVAX", "DOT", "LINK", "LTC",

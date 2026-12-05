@@ -82,7 +82,9 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         p.update(status="expired", created_at=now() - dt.timedelta(hours=30))
         self.txs = [tx(p["amount_micro"], "late")]
         self.assertEqual(await payments.process(Bot()), 0)
-        p["created_at"] = now() - dt.timedelta(hours=3)
+        p.update(created_at=now() - dt.timedelta(hours=3), discount_pct=35)
+        self.assertEqual(await payments.process(Bot()), 0)
+        p["discount_pct"] = 0
         self.assertEqual(await payments.process(Bot()), 1)
 
 

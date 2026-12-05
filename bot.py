@@ -158,7 +158,7 @@ async def risk_cmd(m: Message, command: CommandObject):
     usage = ("🧮 <b>Position size</b>\n\n<code>/risk BALANCE ENTRY STOP [RISK%]</code>\n"
              "Example: <code>/risk 1000 2.50 2.60 1</code>")
     try:
-        parts = [float(x.replace(",", "")) for x in (command.args or "").split()]
+        parts = [float(x) for x in (command.args or "").split()]  # "1000,5" is rejected, not guessed
         balance, entry, stop = parts[:3]
         pct = parts[3] if len(parts) == 4 else 1.0
         size = analysis.position_size(balance, entry, stop, pct)
@@ -247,7 +247,7 @@ async def check_cb(c: CallbackQuery):
     if p and p["status"] == "paid":
         await c.answer("✅ Payment confirmed", show_alert=True)
     elif p and p["status"] == "expired":
-        await c.answer("⌛️ This request has expired. Already sent it? It still activates automatically if it arrives within 24h.", show_alert=True)
+        await c.answer("⌛️ This request has expired. Already sent it? If you sent it in time, it still activates automatically.", show_alert=True)
     else:
         await c.answer("No transaction found yet. Please check again in a few minutes.", show_alert=True)
 

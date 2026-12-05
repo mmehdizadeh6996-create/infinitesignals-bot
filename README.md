@@ -15,7 +15,7 @@ New users get a 7-day free trial (`TRIAL_DAYS`).
 Score of at least `MIN_SCORE` (of 8), stop at `SL_ATR` x ATR, targets at 1.5R and 3R, only in the direction of the BTC 4H trend (`BTC_FILTER`), at most `MAX_DAILY_SIGNALS` per 24h.
 
 ## Tests
-`python -m unittest discover -s tests`
+`python -m unittest discover -s tests -t .`
 
 ## Hosting (free tier)
 - Runs as a **Render free Web Service** (`python main.py`). A tiny HTTP server answers `/health` so an uptime monitor (e.g. UptimeRobot, every 5 min) can keep the service awake.
@@ -41,4 +41,4 @@ Score of at least `MIN_SCORE` (of 8), stop at `SL_ATR` x ATR, targets at 1.5R an
 `/admin` stats, `/grant <user_id> <days>` manual activation, `/broadcast <text>` message all users
 
 ## How payments work
-Each purchase gets a unique amount (e.g. 99.37 USDT). While a request is open the bot polls confirmed TRC20 transfers every 45 seconds via TronGrid, matches the amount and activates the subscription once. Transfers arriving up to 24h after the request are still matched.
+Each purchase gets a unique amount (e.g. 99.37 USDT). While a request is open the bot polls confirmed TRC20 transfers every 45 seconds via TronGrid, matches the amount and activates the subscription once. Transfers sent up to 24h after the request are still matched (2h for discounted requests).

@@ -3,7 +3,8 @@ import datetime as dt
 import logging
 import random
 import aiohttp
-from config import ADMIN_IDS, WALLET, TRONGRID_API_KEY, USDT_CONTRACT, PLANS, PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS
+from config import (ADMIN_IDS, WALLET, TRONGRID_API_KEY, USDT_CONTRACT, PLANS, PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS,
+                    DISCOUNT_GRACE_HOURS, LOOKBACK_EXTRA_HOURS)
 import db
 
 log = logging.getLogger("payments")
@@ -24,7 +25,7 @@ async def new_payment(uid: int, plan: str, pct: int = 0, promo: str | None = Non
     payment can be matched automatically. Tapping the same plan again returns the open request."""
     base = PLANS[plan]["price"] * 1_000_000 * (100 - pct) // 100
     async with _new_lock:
-        rows = await db.matchable_payments(PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS)
+        rows = await db.matchable_payments(PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS + LOOKBACK_EXTRA_HOURS)
         now = dt.datetime.now(dt.timezone.utc)
         reuse_after = now - dt.timedelta(minutes=PAYMENT_TTL_MIN - REUSE_MARGIN_MIN)
         for p in rows:
@@ -57,6 +58,8 @@ async def _transfers(session, since_ms: int):
         if not mark:
             break
         params = {**params, "fingerprint": mark}
+    else:
+        log.warning("more than %s pages of transfers; the newest ones were not read", MAX_PAGES)
     return out
 
 
@@ -66,9 +69,13 @@ def _is_usdt_transfer(tx) -> bool:
             and tx.get("token_info", {}).get("address") == USDT_CONTRACT)
 
 
+def _window_s(p) -> int:
+    return (DISCOUNT_GRACE_HOURS if p["discount_pct"] else PAYMENT_GRACE_HOURS) * 3600
+
+
 def _match(rows, value: int, ts: float):
     fits = [p for p in rows if p["amount_micro"] == value
-            and -120 <= ts - p["created_at"].timestamp() <= PAYMENT_GRACE_HOURS * 3600]
+            and -120 <= ts - p["created_at"].timestamp() <= _window_s(p)]
     return max(fits, key=lambda p: (p["status"] == "pending", p["created_at"]), default=None)
 
 
@@ -82,7 +89,7 @@ async def _notify(bot, chat, text):
 async def process(bot) -> int:
     """Matches open payment requests with incoming wallet transfers. Returns the number confirmed."""
     async with _process_lock:
-        rows = list(await db.matchable_payments(PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS))
+        rows = list(await db.matchable_payments(PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS + LOOKBACK_EXTRA_HOURS))
         if not rows:
             return 0
         since = min(p["created_at"].timestamp() for p in rows) - 120
