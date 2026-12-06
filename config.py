@@ -36,7 +36,7 @@ LOOKBACK_EXTRA_HOURS = 24  # keep checking this much longer, to see an in-time t
 
 MAJORS = [
     "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "AVAX", "DOT", "LINK", "LTC",
-    "TRX", "TON", "ATOM", "NEAR", "APT", "ARB", "OP", "SUI", "SEI", "INJ",
+    "TRX", "ATOM", "NEAR", "APT", "ARB", "OP", "SUI", "SEI", "INJ",
     "AAVE", "UNI", "FIL", "ICP", "ETC", "XLM", "HBAR", "RENDER", "TIA", "FET",
 ]
 MEMES = ["DOGE", "SHIB", "PEPE", "FLOKI", "BONK", "WIF", "BOME", "TURBO", "MEME", "ORDI"]
