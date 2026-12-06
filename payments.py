@@ -4,7 +4,7 @@ import logging
 import random
 import aiohttp
 from config import (ADMIN_IDS, WALLET, TRONGRID_API_KEY, USDT_CONTRACT, PLANS, PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS,
-                    DISCOUNT_GRACE_HOURS, LOOKBACK_EXTRA_HOURS)
+                    DISCOUNT_GRACE_HOURS, LOOKBACK_EXTRA_HOURS, INTRO_PRICE_1M)
 import db
 
 log = logging.getLogger("payments")
@@ -20,10 +20,29 @@ def fmt_amount(micro: int) -> str:
     return f"{micro / 1_000_000:.2f}" if micro % 10_000 == 0 else f"{micro / 1_000_000:.4f}"
 
 
-async def new_payment(uid: int, plan: str, pct: int = 0, promo: str | None = None):
+async def intro_eligible(uid: int) -> bool:
+    """The first-month price is for people who have never paid."""
+    return INTRO_PRICE_1M > 0 and not await db.has_paid(uid)
+
+
+def price_for(plan: str, pct: int = 0, intro: bool = False):
+    """(price in micro-USDT, True if it is the first-month price). The cheaper offer wins; they never stack."""
+    price = PLANS[plan]["price"] * 1_000_000 * (100 - pct) // 100
+    first = INTRO_PRICE_1M * 1_000_000
+    if intro and plan == "1m" and 0 < first < price:
+        return first, True
+    return price, False
+
+
+def intro_pct() -> int:
+    """Stored with a first-month request, so it gets the short matching window of a discount."""
+    return max(1, round(100 - INTRO_PRICE_1M * 100 / PLANS["1m"]["price"]))
+
+
+async def new_payment(uid: int, plan: str, pct: int = 0, promo: str | None = None, price: int | None = None):
     """Creates a unique amount (price, minus any promo discount, plus a few cents) so the
     payment can be matched automatically. Tapping the same plan again returns the open request."""
-    base = PLANS[plan]["price"] * 1_000_000 * (100 - pct) // 100
+    base = price_for(plan, pct)[0] if price is None else price
     async with _new_lock:
         rows = await db.matchable_payments(PAYMENT_TTL_MIN, PAYMENT_GRACE_HOURS + LOOKBACK_EXTRA_HOURS)
         now = dt.datetime.now(dt.timezone.utc)

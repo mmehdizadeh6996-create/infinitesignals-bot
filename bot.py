@@ -124,7 +124,13 @@ async def start(m: Message, command: CommandObject):
     code, pct = await growth.user_discount(m.from_user.id)  # applies the campaign code, if one is running
     if code:
         await m.answer(f"🔥 <b>{pct}% OFF every plan</b> — your code <b>{code}</b> is already applied.\n"
-                       "Prices below include the discount:", reply_markup=growth.plans_markup(pct))
+                       "Prices below include the discount:", reply_markup=await growth.plans_kb_for(m.from_user.id))
+    elif await payments.intro_eligible(m.from_user.id):
+        first, applies = payments.price_for("1m", 0, True)
+        if applies:
+            await m.answer(f"🏷 New subscribers: your first month is <b>{first / 1_000_000:g} USDT</b> "
+                           f"instead of {PLANS['1m']['price']}.",
+                           reply_markup=await growth.plans_kb_for(m.from_user.id))
 
 
 @dp.message(F.text == BTN_HELP)
@@ -213,10 +219,14 @@ async def buy_cb(c: CallbackQuery):
         return await c.answer()
     await db.upsert_user(c.from_user.id, c.from_user.username)
     code, pct = await growth.user_discount(c.from_user.id)
-    p = await payments.new_payment(c.from_user.id, plan, pct, code)
+    price, first = payments.price_for(plan, pct, await payments.intro_eligible(c.from_user.id))
+    if first:  # cheaper than the code, so the code is not used up
+        code, pct = None, payments.intro_pct()
+    p = await payments.new_payment(c.from_user.id, plan, pct, code, price)
     watch_payments()
     amount = payments.fmt_amount(p["amount_micro"])
-    disc = f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else ""
+    disc = ("🏷 First-month price for new subscribers\n" if first
+            else f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else "")
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")]])
     await c.message.answer(

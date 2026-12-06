@@ -26,6 +26,7 @@ from aiogram.types import Message
 
 import db
 import growth
+import payments
 import wake
 from config import ADMIN_IDS
 
@@ -97,7 +98,7 @@ def _pick_query(tag_gap_final: bool) -> str:
 
 async def _send(bot, uid: int, tag: str, text: str, pct: int) -> bool:
     try:
-        await bot.send_message(uid, text + "\n\n" + DISCLAIMER, reply_markup=growth.plans_markup(pct))
+        await bot.send_message(uid, text + "\n\n" + DISCLAIMER, reply_markup=growth.plans_markup(pct, await payments.intro_eligible(uid)))
     except TelegramRetryAfter as e:
         await asyncio.sleep(e.retry_after + 1)
         return False

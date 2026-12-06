@@ -21,6 +21,7 @@ from aiogram.types import Message
 
 import db
 import growth
+import payments
 import wake
 from config import ADMIN_IDS
 
@@ -64,7 +65,7 @@ TEXT = {
         "Stay consistent with clear entries, defined stop-losses and live tracking, "
         "without missing a single update.\n\n" + DISCLAIMER),
     3: (f"⚡️ <b>12 hours left on your {PCT}% discount</b>\n\n"
-        "After that, plans go back to full price. Choose yours below and you are back in minutes.\n\n"
+        "After that, this discount ends. Choose your plan below and you are back in minutes.\n\n"
         + DISCLAIMER),
 }
 
@@ -73,12 +74,15 @@ async def _send(bot, uid: int, stage: int) -> bool:
     """Sends one stage message. Returns False only when Telegram asked us to slow down (retry later)."""
     if stage >= 2:  # apply the offer before showing prices, so the buttons and checkout match
         await db.pool.execute("UPDATE users SET promo_code = $2 WHERE id = $1", uid, CODE)
-    text, kb = TEXT[stage], growth.plans_markup(PCT if stage >= 2 else 0)
+    intro = await payments.intro_eligible(uid)
+    text, kb = TEXT[stage], growth.plans_markup(PCT if stage >= 2 else 0, intro)
+    if stage >= 2 and payments.price_for("1m", PCT, intro)[1]:
+        text += "\n\nThe 1-month button shows the first-month price, which is lower still."
     if stage == 1:  # price shown must match checkout: a running campaign may already discount it
         camp = await growth.auto_offer()
         if camp:
             text += f"\n\n🔥 Black Friday: {camp['percent']}% off is applied to the prices below."
-            kb = growth.plans_markup(camp["percent"])
+            kb = growth.plans_markup(camp["percent"], intro)
     try:
         await bot.send_message(uid, text, reply_markup=kb)
     except TelegramRetryAfter as e:

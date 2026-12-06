@@ -20,6 +20,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
                            Message)
 
 import db
+import payments
 from config import ADMIN_IDS, PLANS
 
 log = logging.getLogger("growth")
@@ -166,19 +167,21 @@ async def user_discount(uid: int):
     return p["code"], p["percent"]
 
 
-def plans_markup(pct: int = 0) -> InlineKeyboardMarkup:
+def plans_markup(pct: int = 0, intro: bool = False) -> InlineKeyboardMarkup:
     rows = []
     for k, p in PLANS.items():
-        price = money(discounted_micro(p["price"], pct) / 1_000_000)
+        micro, first = payments.price_for(k, pct, intro)
+        price = money(micro / 1_000_000)
         save = round((1 - p["price"] / (PLANS["1m"]["price"] * p["days"] / 30)) * 100)
-        label = f"{p['title']} — {price} USDT" + (f" (−{pct}%)" if pct else f" (save {save}%)" if save > 0 else "")
+        note = " (first month)" if first else f" (−{pct}%)" if pct else f" (save {save}%)" if save > 0 else ""
+        label = f"{p['title']} — {price} USDT{note}"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"buy:{k}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def plans_kb_for(uid: int) -> InlineKeyboardMarkup:
     _, pct = await user_discount(uid)
-    return plans_markup(pct)
+    return plans_markup(pct, await payments.intro_eligible(uid))
 
 
 async def apply_code(uid: int, username, raw: str):
@@ -187,14 +190,14 @@ async def apply_code(uid: int, username, raw: str):
     camp = await auto_offer()
     if camp:
         return (f"🔥 Black Friday pricing is live: <b>{camp['percent']}% off</b> is already applied to every plan. "
-                "Other codes can't be combined with it and work again after the sale."), plans_markup(camp["percent"])
+                "Other codes can't be combined with it and work again after the sale."), await plans_kb_for(uid)
     code = (raw or "").strip().upper()
     p = await get_valid_promo(code)
     if not p or await used_by(uid, code) or not await in_window(uid, code):
         return "❌ This code is invalid, expired or already used.", None
     await db.pool.execute("UPDATE users SET promo_code = $2 WHERE id = $1", uid, p["code"])
     return (f"✅ Code <b>{html.escape(p['code'])}</b> applied: <b>{p['percent']}% off</b> your next purchase.\n"
-            "Choose a plan:"), plans_markup(p["percent"])
+            "Choose a plan:"), await plans_kb_for(uid)
 
 
 # ---------------------------------------------------------------- user handlers

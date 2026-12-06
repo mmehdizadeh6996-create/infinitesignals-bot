@@ -154,6 +154,10 @@ async def settle_payment(pid, txid, days):
         return None
 
 
+async def has_paid(uid) -> bool:
+    return bool(await pool.fetchval("SELECT 1 FROM payments WHERE user_id=$1 AND status='paid' LIMIT 1", uid))
+
+
 async def get_payment(pid):
     return await pool.fetchrow("SELECT * FROM payments WHERE id=$1", pid)
 

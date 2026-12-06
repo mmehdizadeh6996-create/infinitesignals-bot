@@ -25,6 +25,9 @@ class FakeDb:
         self.rows.append(row)
         return row
 
+    async def has_paid(self, uid):
+        return any(r["user_id"] == uid and r["status"] == "paid" for r in self.rows)
+
     async def txid_used(self, txid):
         return txid in self.used
 
@@ -75,6 +78,19 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.txs.append(tx(p["amount_micro"], "c"))
         done = await asyncio.gather(payments.process(Bot()), payments.process(Bot()))
         self.assertEqual((sum(done), self.db.settled), (1, [p["id"]]))
+
+    async def test_first_month_price(self):
+        self.assertEqual(payments.price_for("1m", 0, True), (39_000_000, True))
+        self.assertEqual(payments.price_for("1m", 35, True), (39_000_000, True))
+        self.assertEqual(payments.price_for("1m", 65, True), (34_650_000, False))  # the bigger sale wins
+        self.assertEqual(payments.price_for("6m", 0, True), (499_000_000, False))
+        self.assertEqual(payments.price_for("1m", 0, False), (99_000_000, False))
+        self.assertTrue(await payments.intro_eligible(1))
+        p = await payments.new_payment(1, "1m", payments.intro_pct(), None, 39_000_000)
+        self.assertTrue(39_000_000 < p["amount_micro"] < 40_000_000)
+        self.txs = [tx(p["amount_micro"], "first")]
+        self.assertEqual(await payments.process(Bot()), 1)
+        self.assertFalse(await payments.intro_eligible(1))
 
     async def test_late_window(self):
         p = await payments.new_payment(1, "1m")
