@@ -21,7 +21,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 import analysis
 import db
 import wake
-from config import ADMIN_IDS
+from config import ADMIN_IDS, TRIAL_DAYS
 
 log = logging.getLogger("channel")
 router = Router()
@@ -45,7 +45,7 @@ LABEL = {
 
 def cta_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🚀 Start your 3-day free trial", url=BOT_LINK)]])
+        InlineKeyboardButton(text=f"🚀 Start your {TRIAL_DAYS}-day free trial", url=BOT_LINK)]])
 
 
 def _utc(t) -> str:

@@ -1,5 +1,6 @@
 import asyncio
 import datetime as dt
+import html
 import time
 import logging
 import re
@@ -8,8 +9,9 @@ import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
+from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
                            KeyboardButton, Message, ReplyKeyboardMarkup)
 
 import analysis
@@ -18,7 +20,7 @@ import growth
 import payments
 import wake
 import tracking
-from config import (ADMIN_IDS, BOT_TOKEN, MAX_DAILY_SIGNALS, MIN_SCORE, PAYMENT_TTL_MIN, PLANS,
+from config import (ADMIN_IDS, BOT_TOKEN, BTC_FILTER, SUPPORT_USERNAME, MAX_DAILY_SIGNALS, MIN_SCORE, PAYMENT_TTL_MIN, PLANS,
                     SCAN_INTERVAL, SIGNAL_MAX_AGE_HOURS, SYMBOL_COOLDOWN_HOURS, SYMBOLS,
                     TRIAL_DAYS, WALLET)
 
@@ -45,9 +47,14 @@ def f(p):
     return analysis.fmt(p)
 
 
+def stop_pct(entry: float, stop: float) -> float:
+    return abs(entry - stop) / entry * 100
+
+
 def signal_text(s) -> str:
     emoji, label = ("🟢", "LONG (Buy)") if s["side"] == "LONG" else ("🔴", "SHORT (Sell)")
     lo, hi, limit = tracking.entry_zone(s)
+    dist = stop_pct(s["entry"], s["sl"])
     return (
         f"🚨 <b>Signal #{s['id']}</b>\n\n"
         f"🪙 <b>{s['symbol']}/USDT</b> — {emoji} {label}\n"
@@ -58,17 +65,36 @@ def signal_text(s) -> str:
         f"✅ Target 1: <code>{f(s['tp1'])}</code>\n"
         f"✅ Target 2: <code>{f(s['tp2'])}</code>\n\n"
         f"📊 Strength: {s['score']}/8 | ⏱ Timeframe: 1H\n"
+        f"⚖️ Stop distance {dist:.2f}%. To risk 1% of your account, the position size is "
+        f"about {100 / dist:.0f}% of it.\n"
         f"💡 After Target 1 is hit, move your stop loss to the entry price.\n\n{DISCLAIMER}"
     )
 
 
 async def broadcast(bot: Bot, ids, text):
+    """Sends `text` to every id, waiting out Telegram rate limits. Returns (delivered, failed)."""
+    ok = failed = 0
     for uid in ids:
-        try:
-            await bot.send_message(uid, text)
-        except Exception:
-            pass
+        for attempt in (1, 2, 3):
+            try:
+                await bot.send_message(uid, text)
+                ok += 1
+                break
+            except TelegramRetryAfter as e:
+                await asyncio.sleep(e.retry_after + 1)
+            except TelegramForbiddenError:  # the user blocked the bot
+                failed += 1
+                break
+            except Exception:
+                log.exception("send to %s failed", uid)
+                failed += 1
+                break
+        else:
+            failed += 1
         await asyncio.sleep(0.05)
+    if failed:
+        log.warning("broadcast: %s delivered, %s failed", ok, failed)
+    return ok, failed
 
 
 async def need_access(m: Message) -> bool:
@@ -86,18 +112,25 @@ async def start(m: Message, command: CommandObject):
     src = (command.args or "").strip()
     src = src[:64] if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", src) else None  # ad / campaign tag
     _, new = await db.upsert_user(m.from_user.id, m.from_user.username, src)
-    txt = ("👋 Welcome to <b>InfiniteSignals</b>!\n\n"
-           "📡 A few high-quality, carefully filtered signals per day across top coins and meme coins "
-           "(BTC, ETH, SOL, DOGE, PEPE, SHIB, WIF and more)\n"
-           "📊 Live tracker: follow every signal until it hits its target or stop loss\n"
-           "💳 Pay with USDT (TRC20 network)\n\n")
+    txt = ("👋 Welcome to <b>InfiniteSignals</b>\n\n"
+           f"📡 Up to {MAX_DAILY_SIGNALS} rule-based crypto signals a day, each with an entry, a stop loss "
+           "and two targets\n"
+           "📊 Every signal is tracked to its result, wins and losses alike\n"
+           "💳 Pay with USDT (TRC20 network)\n\n"
+           "Please read /how before your first trade.\n\n")
     txt += (f"🎁 Your <b>{TRIAL_DAYS}-day free trial</b> is now active!" if new
             else "Tap “👤 My Subscription” to see your status.")
     await m.answer(txt, reply_markup=MENU)
     code, pct = await growth.user_discount(m.from_user.id)  # applies the campaign code, if one is running
     if code:
         await m.answer(f"🔥 <b>{pct}% OFF every plan</b> — your code <b>{code}</b> is already applied.\n"
-                       "Prices below include the discount:", reply_markup=growth.plans_markup(pct))
+                       "Prices below include the discount:", reply_markup=await growth.plans_kb_for(m.from_user.id))
+    elif await payments.intro_eligible(m.from_user.id):
+        first, applies = payments.price_for("1m", 0, True)
+        if applies:
+            await m.answer(f"🏷 New subscribers: your first month is <b>{first / 1_000_000:g} USDT</b> "
+                           f"instead of {PLANS['1m']['price']}.",
+                           reply_markup=await growth.plans_kb_for(m.from_user.id))
 
 
 @dp.message(F.text == BTN_HELP)
@@ -109,7 +142,49 @@ async def help_(m: Message):
         "• If price is already beyond the “skip” level when you see a signal, do not chase it.\n"
         f"• At most {MAX_DAILY_SIGNALS} signals are sent per 24 hours, so you are never overwhelmed.\n"
         "• Use “📊 Signal Tracker” to see the live status of all open signals.\n"
-        "• The result of every signal (target / stop loss) is sent to you automatically.\n\n" + DISCLAIMER)
+        "• The result of every signal (target / stop loss) is sent to you automatically.\n\n"
+        "/how how to read results · /risk position size · /support\n\n" + DISCLAIMER)
+
+
+@dp.message(Command("how"))
+async def how(m: Message):
+    market = " Signals are only issued in the direction of the Bitcoin 4-hour trend." if BTC_FILTER else ""
+    await m.answer(
+        "🧭 <b>How these signals work</b>\n\n"
+        "• They come from fixed technical rules (trend, MACD, RSI, volume) on 1H and 4H charts." + market + "\n"
+        "• <b>R</b> is what you risk on one trade: the distance from entry to stop.\n"
+        "• Target 1 is +1.5R, Target 2 is +3R. After Target 1, the stop moves to entry.\n"
+        "• <b>Expect more stopped trades than full winners.</b> Long losing streaks happen. The method only "
+        "works if the +3R winners outweigh them, and that is not guaranteed.\n"
+        "• Risk the same small amount (1% or less) on every signal. Use /risk to size a position.\n\n" + DISCLAIMER)
+
+
+@dp.message(Command("risk"))
+async def risk_cmd(m: Message, command: CommandObject):
+    usage = ("🧮 <b>Position size</b>\n\n<code>/risk BALANCE ENTRY STOP [RISK%]</code>\n"
+             "Example: <code>/risk 1000 2.50 2.60 1</code>")
+    try:
+        parts = [float(x) for x in (command.args or "").split()]  # "1000,5" is rejected, not guessed
+        balance, entry, stop = parts[:3]
+        pct = parts[3] if len(parts) == 4 else 1.0
+        size = analysis.position_size(balance, entry, stop, pct)
+        if len(parts) > 4:
+            raise ValueError
+    except ValueError:
+        return await m.answer(usage)
+    await m.answer(f"🧮 Risking <b>{balance * pct / 100:,.2f} USDT</b> ({pct:g}%)\n"
+                   f"Stop distance: {stop_pct(entry, stop):.2f}%\n"
+                   f"Position size: <b>{size:,.2f} USDT</b>"
+                   + ("\n⚠️ That is more than your balance, so it would need leverage." if size > balance else "")
+                   + "\n\nFees and slippage can make the real loss larger.")
+
+
+@dp.message(Command("support"))
+async def support(m: Message):
+    if SUPPORT_USERNAME:
+        return await m.answer(f"🆘 Support: @{SUPPORT_USERNAME}\nFor payment questions, include your transaction ID.")
+    await m.answer("🆘 Payments activate automatically. If yours did not within an hour, "
+                   "keep your transaction ID and contact the channel admin.")
 
 
 @dp.message(F.text == BTN_ME)
@@ -144,19 +219,24 @@ async def buy_cb(c: CallbackQuery):
         return await c.answer()
     await db.upsert_user(c.from_user.id, c.from_user.username)
     code, pct = await growth.user_discount(c.from_user.id)
-    p = await payments.new_payment(c.from_user.id, plan, pct, code)
+    price, first = payments.price_for(plan, pct, await payments.intro_eligible(c.from_user.id))
+    if first:  # cheaper than the code, so the code is not used up
+        code, pct = None, payments.intro_pct()
+    p = await payments.new_payment(c.from_user.id, plan, pct, code, price)
     watch_payments()
-    amount = p["amount_micro"] / 1_000_000
-    disc = f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else ""
+    amount = payments.fmt_amount(p["amount_micro"])
+    disc = ("🏷 First-month price for new subscribers\n" if first
+            else f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else "")
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")]])
     await c.message.answer(
         f"🧾 <b>{PLANS[plan]['title']} plan</b>\n{disc}\n"
         f"Send exactly this amount to the address below:\n\n"
-        f"💰 Amount: <code>{amount:.2f}</code> USDT\n"
+        f"💰 Amount: <code>{amount}</code> USDT\n"
         f"🌐 Network: <b>TRON (TRC20)</b>\n"
         f"📬 Address:\n<code>{WALLET}</code>\n\n"
-        f"⚠️ The amount must match <b>exactly</b> (the extra cents identify your payment).\n"
+        f"⚠️ The amount <b>received</b> must match <b>exactly</b> (the extra cents identify your payment). "
+        f"If your exchange takes its fee out of the amount, add the fee on top.\n"
         f"⏳ This request is valid for {PAYMENT_TTL_MIN} minutes. Your subscription activates "
         f"automatically once the network confirms the transfer.",
         reply_markup=kb)
@@ -172,10 +252,12 @@ async def check_cb(c: CallbackQuery):
     except Exception:
         log.exception("payment check")
     p = await db.get_payment(pid)
+    if p and p["user_id"] != c.from_user.id:
+        return await c.answer()
     if p and p["status"] == "paid":
         await c.answer("✅ Payment confirmed", show_alert=True)
     elif p and p["status"] == "expired":
-        await c.answer("⌛️ This request has expired. Please choose a plan again.", show_alert=True)
+        await c.answer("⌛️ This request has expired. Already sent it? If you sent it in time, it still activates automatically.", show_alert=True)
     else:
         await c.answer("No transaction found yet. Please check again in a few minutes.", show_alert=True)
 
@@ -207,27 +289,41 @@ async def tracker(m: Message):
 @dp.message(F.text == BTN_STATS)
 @dp.message(Command("stats"))
 async def stats(m: Message):
-    s = await db.pool.fetchrow(
-        "SELECT count(*) FILTER (WHERE status='tp2') tp2, "
-        "count(*) FILTER (WHERE status='tp1_be') be, "
-        "count(*) FILTER (WHERE status='sl') sl, "
-        "count(*) FILTER (WHERE status='expired') expired, "
-        "count(*) FILTER (WHERE status IN ('open','tp1')) open FROM signals")
+    s = await db.pool.fetchrow(STATS_SQL)
+    await m.answer(stats_text(s))
+
+
+STATS_SQL = (
+    "SELECT count(*) FILTER (WHERE status='tp2') tp2, "
+    "count(*) FILTER (WHERE status='tp1_be') be, "
+    "count(*) FILTER (WHERE status='sl') sl, "
+    "count(*) FILTER (WHERE status='expired') expired, "
+    "count(*) FILTER (WHERE status IN ('open','tp1')) open, "
+    "count(*) FILTER (WHERE status='tp2' AND closed_at > now() - interval '30 days') tp2_30, "
+    "count(*) FILTER (WHERE status='sl' AND closed_at > now() - interval '30 days') sl_30, "
+    "min(created_at) since FROM signals")
+
+
+def stats_text(s) -> str:
     closed = s["tp2"] + s["be"] + s["sl"]
     rate = f"{s['tp2'] / closed * 100:.0f}%" if closed else "—"
-    safe = f"{(s['tp2'] + s['be']) / closed * 100:.0f}%" if closed else "—"
+    first = f"{(s['tp2'] + s['be']) / closed * 100:.0f}%" if closed else "—"
     net = 3 * s["tp2"] - s["sl"]
-    await m.answer(
-        "📈 <b>Performance (real and transparent)</b>\n\n"
+    per = f"{net / closed:+.2f}R" if closed else "—"
+    since = f" since {s['since']:%Y-%m-%d}" if s["since"] else ""
+    return (
+        f"📈 <b>Performance</b>{since}\n\n"
         f"🏆 Target 2 hit (+3R): {s['tp2']}\n"
         f"🟡 Break-even after Target 1 (0R): {s['be']}\n"
         f"❌ Stopped out (−1R): {s['sl']}\n"
-        f"⌛️ Expired: {s['expired']}\n"
+        f"⌛️ Expired (not counted in R): {s['expired']}\n"
         f"⏳ Open: {s['open']}\n\n"
-        f"🎯 Win rate (Target 2): {rate}\n"
-        f"🛡 Not-a-loss rate: {safe}\n"
-        f"📐 Net result: {net:+d}R\n\n"
-        "Results are measured from the market entry price shown in each signal.")
+        f"🎯 Reached Target 2: {rate}\n"
+        f"🛡 Reached Target 1 or better: {first}\n"
+        f"📐 Net result: <b>{net:+d}R</b> ({per} per closed signal)\n"
+        f"🗓 Last 30 days: {3 * s['tp2_30'] - s['sl_30']:+d}R\n\n"
+        "Measured from the entry price in each signal, before fees and slippage. "
+        "Past results do not guarantee future results. /how explains R.")
 
 
 # ---------------- admin ----------------
@@ -241,15 +337,20 @@ async def admin(m: Message):
                    "/spend &lt;source&gt; &lt;usdt&gt;\n"
                    "/segments · /msg &lt;segment&gt; [code=CODE] &lt;text&gt;\n"
                    "/promo_add · /promo_list · /promo_off\n"
-                   "/grant &lt;user_id&gt; &lt;days&gt;\n/broadcast &lt;text&gt;")
+                   "/grant &lt;user_id&gt; &lt;days&gt;\n/broadcast &lt;text&gt;\n/health")
 
 
 @dp.message(Command("grant"))
 async def grant(m: Message, command: CommandObject):
     if m.from_user.id not in ADMIN_IDS or not command.args:
         return
-    uid, days = command.args.split()
-    end = await db.activate(int(uid), int(days))
+    try:
+        uid, days = (int(x) for x in command.args.split())
+        if not 0 < days <= 3650:
+            raise ValueError
+    except ValueError:
+        return await m.answer("Usage: /grant &lt;user_id&gt; &lt;days&gt;")
+    end = await db.activate(uid, days)
     if end is None:
         return await m.answer("User not found.")
     await m.answer(f"Done. Active until {end:%Y-%m-%d}")
@@ -259,51 +360,98 @@ async def grant(m: Message, command: CommandObject):
 async def bc(m: Message, command: CommandObject):
     if m.from_user.id not in ADMIN_IDS or not command.args:
         return
-    await broadcast(m.bot, await db.all_user_ids(), command.args)
-    await m.answer("Sent.")
+    ok, failed = await broadcast(m.bot, await db.all_user_ids(), command.args)
+    await m.answer(f"Sent: {ok} delivered, {failed} failed.")
+
+
+@dp.message(Command("health"))
+async def health_cmd(m: Message):
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    when = f"{health['last_scan']:%Y-%m-%d %H:%M} UTC" if health["last_scan"] else "not yet since restart"
+    await m.answer(f"🩺 Last completed scan: {when}\nScan failures in a row: {health['failures']}\n"
+                   f"Last error: {html.escape(health['error']) or '—'}")
 
 
 # ---------------- background loops ----------------
+health = {"last_scan": None, "failures": 0, "error": ""}
+ALERT_AFTER = 4  # failed scans in a row (about an hour) before the admins are told
+
+
+async def scan_once(bot: Bot):
+    invalidate_open()
+    used = await db.signals_last_24h()
+    if used >= MAX_DAILY_SIGNALS:
+        return
+    cands, errors = [], 0
+    async with aiohttp.ClientSession() as s:
+        market = analysis.trend(await analysis.candles(s, "BTC-USDT", "4H")) if BTC_FILTER else None
+        if market == 0:
+            return  # Bitcoin has no clear trend: nothing can pass the filter
+        for sym in SYMBOLS:
+            if await db.symbol_busy(sym, SYMBOL_COOLDOWN_HOURS):
+                continue
+            try:
+                c1 = await analysis.candles(s, f"{sym}-USDT", "1H")
+                c4 = await analysis.candles(s, f"{sym}-USDT", "4H")
+                sig = analysis.analyze(sym, c1, c4)
+                if sig and sig["score"] >= MIN_SCORE and (market is None or analysis.follows_market(sig, market)):
+                    cands.append(sig)
+            except Exception as e:
+                errors += 1
+                log.warning("scan %s failed: %s", sym, e)
+            await asyncio.sleep(0.2)
+        if errors > len(SYMBOLS) // 2:
+            raise RuntimeError(f"market data failed for {errors} symbols")
+        cands.sort(key=lambda x: x["score"], reverse=True)
+        quota = min(tracking.MAX_PER_SCAN, MAX_DAILY_SIGNALS - used)
+        sent = 0
+        for sig in cands:
+            if sent >= quota:
+                break
+            live = await analysis.ticker(s, f"{sig['symbol']}-USDT")
+            fresh = tracking.refresh_entry(sig, live)
+            if fresh is None:
+                log.info("skip %s %s: candle-close entry %s vs live %s is stale",
+                         sig["symbol"], sig["side"], sig["entry"], live)
+                continue
+            row = await db.add_signal(fresh)
+            await broadcast(bot, await db.active_user_ids(), signal_text(row))
+            sent += 1
+
+
 async def scanner(bot: Bot):
     """Scans right after each hourly candle closes (:01, :16, :31, :46)."""
     await asyncio.sleep(tracking.seconds_to_next_scan(SCAN_INTERVAL))
     while True:
         try:
-            invalidate_open()
-            used = await db.signals_last_24h()
-            if used < MAX_DAILY_SIGNALS:
-                cands = []
-                async with aiohttp.ClientSession() as s:
-                    for sym in SYMBOLS:
-                        if await db.symbol_busy(sym, SYMBOL_COOLDOWN_HOURS):
-                            continue
-                        try:
-                            c1 = await analysis.candles(s, f"{sym}-USDT", "1H")
-                            c4 = await analysis.candles(s, f"{sym}-USDT", "4H")
-                            sig = analysis.analyze(sym, c1, c4)
-                            if sig and sig["score"] >= MIN_SCORE:
-                                cands.append(sig)
-                        except Exception as e:
-                            log.warning("scan %s failed: %s", sym, e)
-                        await asyncio.sleep(0.2)
-                    cands.sort(key=lambda x: x["score"], reverse=True)
-                    quota = min(tracking.MAX_PER_SCAN, MAX_DAILY_SIGNALS - used)
-                    sent = 0
-                    for sig in cands:
-                        if sent >= quota:
-                            break
-                        live = await analysis.ticker(s, f"{sig['symbol']}-USDT")
-                        fresh = tracking.refresh_entry(sig, live)
-                        if fresh is None:
-                            log.info("skip %s %s: candle-close entry %s vs live %s is stale",
-                                     sig["symbol"], sig["side"], sig["entry"], live)
-                            continue
-                        row = await db.add_signal(fresh)
-                        await broadcast(bot, await db.active_user_ids(), signal_text(row))
-                        sent += 1
-        except Exception:
+            await scan_once(bot)
+            health.update(last_scan=dt.datetime.now(dt.timezone.utc), failures=0)
+        except Exception as e:
             log.exception("scanner")
+            health.update(failures=health["failures"] + 1, error=f"{type(e).__name__}: {e}"[:300])
+            if health["failures"] == ALERT_AFTER:
+                await broadcast(bot, ADMIN_IDS, f"⚠️ The scanner failed {ALERT_AFTER} times in a row.\n"
+                                                f"{html.escape(health['error'])}")
         await asyncio.sleep(tracking.seconds_to_next_scan(SCAN_INTERVAL))
+
+
+COMMANDS = [("start", "Start / main menu"), ("how", "How the signals work"), ("tracker", "Open signals"),
+            ("stats", "Performance record"), ("buy", "Plans"), ("me", "My subscription"),
+            ("risk", "Position size calculator"), ("promo", "Apply a promo code"), ("support", "Help with payments")]
+SHORT_ABOUT = "Rule-based crypto signals with stop loss, targets and a public win/loss record."
+ABOUT = (f"{SHORT_ABOUT}\n\n{TRIAL_DAYS}-day free trial, then paid plans in USDT (TRC20).\n"
+         "Not financial advice. Trading carries a high risk of loss.")
+
+
+async def publish_profile(bot: Bot):
+    """Keeps the command menu and profile texts in step with what the bot really does."""
+    try:
+        await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+        await bot.set_my_short_description(SHORT_ABOUT)
+        await bot.set_my_description(ABOUT)
+    except Exception:
+        log.exception("profile update failed")
 
 
 _open_cache = None  # open signals, kept in memory so the 60 s price check does not touch the database
@@ -400,7 +548,8 @@ async def main():
         raise SystemExit("BOT_TOKEN is not set")
     await db.init()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)
+    await publish_profile(bot)
     for loop in (scanner, tracker_loop, payment_loop):
         asyncio.create_task(loop(bot))
     await dp.start_polling(bot)
