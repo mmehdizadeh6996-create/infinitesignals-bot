@@ -31,7 +31,7 @@ Score of at least `MIN_SCORE` (of 8), stop at `SL_ATR` x ATR, targets at 1.5R an
 | TRONGRID_API_KEY | TronGrid API key (recommended) | - |
 | PRICE_1M / PRICE_6M / PRICE_12M | Plan prices (USDT) | 99 / 499 / 999 |
 | INTRO_PRICE_1M | 1-month price for people who never paid, 0 disables | 39 |
-| MAX_DAILY_SIGNALS | Max signals per 24h | 5 |
+| MAX_DAILY_SIGNALS | Max signals per 24h | 2 |
 | SL_ATR | Stop distance in ATRs | 2.0 |
 | BTC_FILTER | 0 disables the BTC trend filter | 1 |
 | TRIAL_DAYS | Free trial length | 7 |

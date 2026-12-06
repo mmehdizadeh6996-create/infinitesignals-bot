@@ -22,7 +22,7 @@ PLANS = {
 # one-month price for people who have never paid (0 turns it off)
 INTRO_PRICE_1M = int(os.getenv("INTRO_PRICE_1M", "39"))
 
-MAX_DAILY_SIGNALS = int(os.getenv("MAX_DAILY_SIGNALS", "5"))  # max signals per 24h
+MAX_DAILY_SIGNALS = int(os.getenv("MAX_DAILY_SIGNALS", "2"))  # max signals per 24h
 MIN_SCORE = int(os.getenv("MIN_SCORE", "6"))  # minimum score out of 8
 SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "900"))  # seconds
 SL_ATR = float(os.getenv("SL_ATR", "2.0"))  # stop distance in ATRs; targets scale with it
