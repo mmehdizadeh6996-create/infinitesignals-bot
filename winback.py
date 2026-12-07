@@ -73,10 +73,19 @@ TEXT = {
 async def _send(bot, uid: int, stage: int) -> bool:
     """Sends one stage message. Returns False only when Telegram asked us to slow down (retry later)."""
     if stage >= 2:  # apply the offer before showing prices, so the buttons and checkout match
-        await db.pool.execute("UPDATE users SET promo_code = $2 WHERE id = $1", uid, CODE)
+        # never replace a code the user applied themselves if it is still valid and gives more
+        await db.pool.execute(
+            "UPDATE users SET promo_code = $2 WHERE id = $1 AND (promo_code IS NULL OR promo_code = $2 "
+            "OR NOT EXISTS (SELECT 1 FROM promo_codes c WHERE c.code = users.promo_code AND c.active "
+            "AND (c.expires_at IS NULL OR c.expires_at > now()) "
+            "AND (c.max_uses IS NULL OR c.used < c.max_uses) AND c.percent > $3))", uid, CODE, PCT)
     intro = await payments.intro_eligible(uid)
-    text, kb = TEXT[stage], growth.plans_markup(PCT if stage >= 2 else 0, intro)
-    if stage >= 2 and payments.price_for("1m", PCT, intro)[1]:
+    pct = PCT
+    if stage >= 2:
+        _, pct = await growth.user_discount(uid)  # what checkout will really apply
+        pct = pct or PCT
+    text, kb = TEXT[stage], growth.plans_markup(pct if stage >= 2 else 0, intro)
+    if stage >= 2 and payments.price_for("1m", pct, intro)[1]:
         text += "\n\nThe 1-month button shows the first-month price, which is lower still."
     if stage == 1:  # price shown must match checkout: a running campaign may already discount it
         camp = await growth.auto_offer()
