@@ -9,9 +9,9 @@ import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
+from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
                            KeyboardButton, Message, ReplyKeyboardMarkup)
 
 import analysis
@@ -337,23 +337,99 @@ async def admin(m: Message):
                    "/spend &lt;source&gt; &lt;usdt&gt;\n"
                    "/segments · /msg &lt;segment&gt; [code=CODE] &lt;text&gt;\n"
                    "/promo_add · /promo_list · /promo_off\n"
-                   "/grant &lt;user_id&gt; &lt;days&gt;\n/broadcast &lt;text&gt;\n/health")
+                   "/grant — pick a user and give a plan\n/broadcast &lt;text&gt;\n/health")
+
+
+GRANT_PAGE = 8
+
+
+def _who(u) -> str:
+    name = f"@{u['username']}" if u["username"] else str(u["id"])
+    now = dt.datetime.now(dt.timezone.utc)
+    if u["sub_end"] and u["sub_end"] > now:
+        st = f"💎 until {u['sub_end']:%m-%d}"
+    elif u["trial_end"] and u["trial_end"] > now:
+        st = "🎁 trial"
+    else:
+        st = "—"
+    return f"{name} · {st}"
+
+
+async def grant_users_view(page: int):
+    total = await db.pool.fetchval("SELECT count(*) FROM users")
+    pages = max(1, -(-total // GRANT_PAGE))
+    page = min(max(page, 1), pages)
+    rows = await db.pool.fetch(
+        "SELECT id, username, trial_end, sub_end FROM users ORDER BY joined_at DESC NULLS LAST, id DESC "
+        "LIMIT $1 OFFSET $2", GRANT_PAGE, (page - 1) * GRANT_PAGE)
+    kb = [[InlineKeyboardButton(text=_who(u), callback_data=f"gr:u:{u['id']}")] for u in rows]
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(text="◀️", callback_data=f"gr:l:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page}/{pages}", callback_data="gr:l:%d" % page))
+    if page < pages:
+        nav.append(InlineKeyboardButton(text="▶️", callback_data=f"gr:l:{page + 1}"))
+    kb.append(nav)
+    return f"🎁 <b>Grant a plan</b> — {total} users, newest first.\nTap a user:", InlineKeyboardMarkup(inline_keyboard=kb)
 
 
 @dp.message(Command("grant"))
 async def grant(m: Message, command: CommandObject):
-    if m.from_user.id not in ADMIN_IDS or not command.args:
-        return
-    try:
-        uid, days = (int(x) for x in command.args.split())
-        if not 0 < days <= 3650:
-            raise ValueError
-    except ValueError:
-        return await m.answer("Usage: /grant &lt;user_id&gt; &lt;days&gt;")
-    end = await db.activate(uid, days)
-    if end is None:
-        return await m.answer("User not found.")
-    await m.answer(f"Done. Active until {end:%Y-%m-%d}")
+    if m.from_user.id not in ADMIN_IDS:
+        return await m.answer("⛔️ This command is for admins only.")
+    if command.args:  # old form: /grant <user_id> <days>
+        try:
+            uid, days = (int(x) for x in command.args.split())
+            if not 0 < days <= 3650:
+                raise ValueError
+        except ValueError:
+            return await m.answer("Send /grant alone to pick a user from the list.\n(Or: /grant &lt;numeric user id&gt; &lt;days&gt;)")
+        end = await db.activate(uid, days)
+        if end is None:
+            return await m.answer("User not found (they must have pressed /start).")
+        return await m.answer(f"Done. Active until {end:%Y-%m-%d}")
+    text, kb = await grant_users_view(1)
+    await m.answer(text, reply_markup=kb)
+
+
+@dp.callback_query(F.data.startswith("gr:"))
+async def grant_cb(c: CallbackQuery):
+    if c.from_user.id not in ADMIN_IDS:
+        return await c.answer("Admins only", show_alert=True)
+    _, kind, arg, *rest = c.data.split(":")
+    if kind == "l":
+        text, kb = await grant_users_view(int(arg))
+        try:
+            await c.message.edit_text(text, reply_markup=kb)
+        except TelegramBadRequest:  # "message is not modified" when the same page is tapped again
+            pass
+    elif kind == "u":
+        u = await db.pool.fetchrow("SELECT id, username, trial_end, sub_end FROM users WHERE id=$1", int(arg))
+        if not u:
+            return await c.answer("User not found", show_alert=True)
+        kb = [[InlineKeyboardButton(text=f"{p['title']} (+{p['days']} days)", callback_data=f"gr:p:{u['id']}:{k}")]
+              for k, p in PLANS.items()]
+        kb.append([InlineKeyboardButton(text="⬅️ Back", callback_data="gr:l:1")])
+        await c.message.edit_text(f"👤 <b>{html.escape(_who(u))}</b>\nID: <code>{u['id']}</code>\n\nChoose the plan to give:",
+                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    elif kind == "p":
+        plan = rest[0] if rest else ""
+        if plan not in PLANS:
+            return await c.answer()
+        uid = int(arg)
+        end = await db.activate(uid, PLANS[plan]["days"])
+        if end is None:
+            return await c.answer("User not found", show_alert=True)
+        try:
+            await c.bot.send_message(uid, f"🎁 Your <b>{PLANS[plan]['title']}</b> plan is active until "
+                                          f"<b>{end:%Y-%m-%d}</b>.")
+            note = "User notified."
+        except Exception:
+            note = "Could not message the user (they may have blocked the bot)."
+        await c.message.edit_text(f"✅ <code>{uid}</code> · {PLANS[plan]['title']} · active until {end:%Y-%m-%d}\n{note}",
+                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                                      text="🎁 Grant to another user", callback_data="gr:l:1")]]))
+    await c.answer()
 
 
 @dp.message(Command("broadcast"))
@@ -440,6 +516,8 @@ COMMANDS = [("start", "Start / main menu"), ("how", "How the signals work"), ("t
             ("stats", "Performance record"), ("buy", "Plans"), ("me", "My subscription"),
             ("risk", "Position size calculator"), ("promo", "Apply a promo code"), ("support", "Help with payments")]
 SHORT_ABOUT = "Rule-based crypto signals with stop loss, targets and a public win/loss record."
+ADMIN_COMMANDS = [("admin", "Admin panel"), ("grant", "Give a plan to a user"), ("users", "List users"),
+                  ("dashboard", "Dashboard")]
 ABOUT = (f"{SHORT_ABOUT}\n\n{TRIAL_DAYS}-day free trial, then paid plans in USDT (TRC20).\n"
          "Not financial advice. Trading carries a high risk of loss.")
 
@@ -448,6 +526,12 @@ async def publish_profile(bot: Bot):
     """Keeps the command menu and profile texts in step with what the bot really does."""
     try:
         await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+        for aid in ADMIN_IDS:  # admins also see the admin commands in their own menu
+            try:
+                await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS + ADMIN_COMMANDS],
+                                          scope=BotCommandScopeChat(chat_id=aid))
+            except Exception:
+                log.warning("admin menu for %s not set (they must have started the bot)", aid)
         await bot.set_my_short_description(SHORT_ABOUT)
         await bot.set_my_description(ABOUT)
     except Exception:
