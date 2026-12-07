@@ -56,7 +56,7 @@ def result_text(g) -> str:
     icon, label, r = LABEL[g["status"]]
     side = "LONG" if g["side"] == "LONG" else "SHORT"
     return (
-        f"{icon} <b>#{g['id']} {html.escape(g['symbol'])}/USDT {side}</b> — {label} ({r})\n\n"
+        f"{icon} <b>{html.escape(g['symbol'])}/USDT {side}</b> — {label} ({r})\n\n"
         f"Entry <code>{analysis.fmt(g['entry'])}</code> · Stop <code>{analysis.fmt(g['sl'])}</code>\n"
         f"Target 1 <code>{analysis.fmt(g['tp1'])}</code> · Target 2 <code>{analysis.fmt(g['tp2'])}</code>\n"
         f"Opened {_utc(g['created_at'])}\nClosed {_utc(g['closed_at'])}\n\n"
