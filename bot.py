@@ -56,7 +56,7 @@ def signal_text(s) -> str:
     lo, hi, limit = tracking.entry_zone(s)
     dist = stop_pct(s["entry"], s["sl"])
     return (
-        f"🚨 <b>Signal #{s['id']}</b>\n\n"
+        f"🚨 <b>New signal</b>\n\n"
         f"🪙 <b>{s['symbol']}/USDT</b> — {emoji} {label}\n"
         f"🎯 Entry (market price): <code>{f(s['entry'])}</code>\n"
         f"📍 Entry zone: <code>{f(lo)}</code> – <code>{f(hi)}</code>\n"
@@ -280,7 +280,7 @@ async def tracker(m: Message):
             pnl = (price - g["entry"]) / g["entry"] * 100 * sign
             st = "🎯 Target 1 hit (stop moved to entry)" if g["status"] == "tp1" else "⏳ In progress"
             icon = "🟢" if pnl >= 0 else "🔴"
-            out.append(f"<b>#{g['id']} {g['symbol']}</b> {g['side']} — {st}\n"
+            out.append(f"<b>{g['symbol']}</b> {g['side']} — {st}\n"
                        f"Entry <code>{f(g['entry'])}</code> | Now <code>{f(price)}</code> | {icon} {pnl:+.2f}%\n"
                        f"SL <code>{f(g['sl'])}</code> | TP1 <code>{f(g['tp1'])}</code> | TP2 <code>{f(g['tp2'])}</code>\n")
     await m.answer("\n".join(out))
@@ -500,7 +500,7 @@ async def handle_signal(bot: Bot, g, rows):
     elif prev == "tp1" and result == "sl":
         result = "tp1_be"  # Target 1 was already announced; never downgrade to a plain loss
     age = dt.datetime.now(dt.timezone.utc) - g["created_at"]
-    head = f"<b>#{g['id']} {g['symbol']}/USDT {g['side']}</b>\n"
+    head = f"<b>{g['symbol']}/USDT {g['side']}</b>\n"
     msg = None
     if result == "tp2":
         await db.set_status(g["id"], "tp2", True)
