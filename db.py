@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS ad_spend(
 """
 
 
+async def track(uid, event):
+    """Records a funnel step. Never raises: analytics must not break the bot."""
+    try:
+        await pool.execute("INSERT INTO events(user_id, event) VALUES($1, $2)", uid, event)
+    except Exception:
+        pass
+
+
 async def init():
     global pool
     pool = await asyncpg.create_pool(DATABASE_URL, min_size=0, max_size=5,

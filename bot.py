@@ -16,6 +16,7 @@ from aiogram.types import (BotCommand, BotCommandScopeChat, CallbackQuery, Inlin
 
 import analysis
 import db
+import funnel
 import growth
 import payments
 import wake
@@ -121,6 +122,10 @@ async def start(m: Message, command: CommandObject):
     txt += (f"🎁 Your <b>{TRIAL_DAYS}-day free trial</b> is now active!" if new
             else "Tap “👤 My Subscription” to see your status.")
     await m.answer(txt, reply_markup=MENU)
+    await db.track(m.from_user.id, "start")
+    res = await funnel.recent_results()
+    if res:
+        await m.answer(res)
     if CHANNEL_URL:
         await m.answer("See the signals and results we publish before you decide:",
                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
@@ -212,6 +217,7 @@ async def me(m: Message):
 @dp.message(Command("buy"))
 async def buy(m: Message):
     await db.upsert_user(m.from_user.id, m.from_user.username)
+    await db.track(m.from_user.id, "buy_open")
     await m.answer("💳 Choose a plan (promo code? Send /promo CODE):",
                    reply_markup=await growth.plans_kb_for(m.from_user.id))
 
@@ -231,8 +237,9 @@ async def buy_cb(c: CallbackQuery):
     amount = payments.fmt_amount(p["amount_micro"])
     disc = ("🏷 First-month price for new subscribers\n" if first
             else f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else "")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-        text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")],
+        [InlineKeyboardButton(text="❓ How to pay with USDT", callback_data="pay:guide")]])
     await c.message.answer(
         f"🧾 <b>{PLANS[plan]['title']} plan</b>\n{disc}\n"
         f"Send exactly this amount to the address below:\n\n"
@@ -271,6 +278,7 @@ async def check_cb(c: CallbackQuery):
 async def tracker(m: Message):
     if not await need_access(m):
         return
+    await db.track(m.from_user.id, "tracker_open")
     sigs = await db.open_signals()
     if not sigs:
         return await m.answer("📭 There are no open signals right now. You'll get a message as soon as a new one is issued.")
@@ -293,6 +301,7 @@ async def tracker(m: Message):
 @dp.message(F.text == BTN_STATS)
 @dp.message(Command("stats"))
 async def stats(m: Message):
+    await db.track(m.from_user.id, "stats_open")
     s = await db.pool.fetchrow(STATS_SQL)
     await m.answer(stats_text(s))
 
@@ -340,7 +349,7 @@ async def admin(m: Message):
                    "/dashboard · /funnel · /users · /user &lt;id&gt;\n"
                    "/spend &lt;source&gt; &lt;usdt&gt;\n"
                    "/segments · /msg &lt;segment&gt; [code=CODE] &lt;text&gt;\n"
-                   "/promo_add · /promo_list · /promo_off\n"
+                   "/promo_add · /promo_list · /promo_off · /steps\n"
                    "/grant — pick a user and give a plan\n/broadcast &lt;text&gt;\n/health")
 
 
