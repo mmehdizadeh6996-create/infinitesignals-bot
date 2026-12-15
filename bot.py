@@ -20,7 +20,7 @@ import growth
 import payments
 import wake
 import tracking
-from config import (ADMIN_IDS, BOT_TOKEN, BTC_FILTER, SUPPORT_USERNAME, MAX_DAILY_SIGNALS, MIN_SCORE, PAYMENT_TTL_MIN, PLANS,
+from config import (CHANNEL_URL, ADMIN_IDS, BOT_TOKEN, BTC_FILTER, SUPPORT_USERNAME, MAX_DAILY_SIGNALS, MIN_SCORE, PAYMENT_TTL_MIN, PLANS,
                     SCAN_INTERVAL, SIGNAL_MAX_AGE_HOURS, SYMBOL_COOLDOWN_HOURS, SYMBOLS,
                     TRIAL_DAYS, WALLET)
 
@@ -121,6 +121,10 @@ async def start(m: Message, command: CommandObject):
     txt += (f"🎁 Your <b>{TRIAL_DAYS}-day free trial</b> is now active!" if new
             else "Tap “👤 My Subscription” to see your status.")
     await m.answer(txt, reply_markup=MENU)
+    if CHANNEL_URL:
+        await m.answer("See the signals and results we publish before you decide:",
+                       reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                           text="📈 Open our channel", url=CHANNEL_URL)]]))
     code, pct = await growth.user_discount(m.from_user.id)  # applies the campaign code, if one is running
     if code:
         await m.answer(f"🔥 <b>{pct}% OFF every plan</b> — your code <b>{code}</b> is already applied.\n"

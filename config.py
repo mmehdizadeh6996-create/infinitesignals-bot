@@ -41,3 +41,6 @@ MAJORS = [
 ]
 MEMES = ["DOGE", "SHIB", "PEPE", "FLOKI", "BONK", "WIF", "BOME", "TURBO", "MEME", "ORDI"]
 SYMBOLS = MAJORS + MEMES
+
+# public channel linked from the welcome message ("" turns the button off)
+CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/inifinitesignalsVIP")
