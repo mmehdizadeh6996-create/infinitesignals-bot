@@ -56,6 +56,18 @@ CREATE TABLE IF NOT EXISTS ad_spend(
 """
 
 
+async def testpay_on(uid) -> bool:
+    return bool(await pool.fetchval("SELECT 1 FROM settings WHERE key = $1 AND value = '1'", f"testpay:{uid}"))
+
+
+async def set_testpay(uid, on: bool):
+    if on:
+        await pool.execute("INSERT INTO settings(key, value) VALUES($1, '1') ON CONFLICT (key) DO UPDATE SET value = '1'",
+                           f"testpay:{uid}")
+    else:
+        await pool.execute("DELETE FROM settings WHERE key = $1", f"testpay:{uid}")
+
+
 async def track(uid, event):
     """Records a funnel step. Never raises: analytics must not break the bot."""
     try:

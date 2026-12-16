@@ -232,10 +232,14 @@ async def buy_cb(c: CallbackQuery):
     price, first = payments.price_for(plan, pct, await payments.intro_eligible(c.from_user.id))
     if first:  # cheaper than the code, so the code is not used up
         code, pct = None, payments.intro_pct()
+    test = plan == "1m" and await db.testpay_on(c.from_user.id)
+    if test:  # admin test mode: the 1-month plan costs 1 USDT (plus the matching cents), no discounts
+        price, first, code, pct = TEST_PRICE_MICRO, False, None, 0
     p = await payments.new_payment(c.from_user.id, plan, pct, code, price)
     watch_payments()
     amount = payments.fmt_amount(p["amount_micro"])
-    disc = ("🏷 First-month price for new subscribers\n" if first
+    disc = ("🧪 Admin test price: 1 USDT\n" if test
+            else "🏷 First-month price for new subscribers\n" if first
             else f"🏷 Code <b>{code}</b>: {pct}% off\n" if code else "")
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ I've paid — check now", callback_data=f"chk:{p['id']}")],
@@ -350,7 +354,27 @@ async def admin(m: Message):
                    "/spend &lt;source&gt; &lt;usdt&gt;\n"
                    "/segments · /msg &lt;segment&gt; [code=CODE] &lt;text&gt;\n"
                    "/promo_add · /promo_list · /promo_off · /steps\n"
-                   "/grant — pick a user and give a plan\n/broadcast &lt;text&gt;\n/health")
+                   "/grant — pick a user and give a plan\n/testpay on|off — 1 USDT test price for your own 1-month plan\n/broadcast &lt;text&gt;\n/health")
+
+
+TEST_PRICE_MICRO = 1_000_000
+
+
+@dp.message(Command("testpay"))
+async def testpay_cmd(m: Message, command: CommandObject):
+    """Admin only. /testpay on|off: while on, YOUR 1-month plan costs 1 USDT (real payment, real activation)."""
+    if m.from_user.id not in ADMIN_IDS:
+        return await m.answer("⛔️ This command is for admins only.")
+    arg = (command.args or "").strip().lower()
+    if arg in ("on", "off"):
+        await db.set_testpay(m.from_user.id, arg == "on")
+    on = await db.testpay_on(m.from_user.id)
+    await m.answer(
+        f"🧪 Test price is <b>{'ON' if on else 'OFF'}</b> for your account.\n"
+        + ("Open /buy and choose <b>1 month</b>: the request will be about 1 USDT (the extra cents identify "
+           "it). Pay it, and your subscription should activate by itself. Turn it off with /testpay off.\n"
+           "It only affects your own account and only the 1-month plan." if on else
+           "Send /testpay on to make the 1-month plan cost 1 USDT for your account only."))
 
 
 GRANT_PAGE = 8
