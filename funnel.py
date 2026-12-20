@@ -42,8 +42,9 @@ GUIDE = (
     "1️⃣ Buy USDT on any exchange that lets you withdraw on the <b>TRON (TRC20)</b> network.\n"
     "2️⃣ Withdraw to the address shown in your payment request. Choose the network <b>TRON (TRC20)</b>. "
     "Other networks (ERC20, BEP20, …) will not arrive.\n"
-    "3️⃣ Send the <b>exact amount</b> from the request. The extra cents are how we recognise your payment. "
-    "If your exchange takes a fee out of the amount, add the fee on top so the received amount matches.\n\n"
+    "3️⃣ Send the <b>exact amount</b> from the request (any cents in it are how we recognise your payment). "
+    "If your exchange takes a fee out of the amount, add the fee on top so the received amount matches. "
+    "Sending up to 0.99 USDT more is also fine.\n\n"
     "Your subscription activates by itself after the network confirms the transfer, usually within a few minutes.\n"
     "Tap “I've paid — check now” if you want to check right away."
 )

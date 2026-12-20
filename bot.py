@@ -250,8 +250,10 @@ async def buy_cb(c: CallbackQuery):
         f"💰 Amount: <code>{amount}</code> USDT\n"
         f"🌐 Network: <b>TRON (TRC20)</b>\n"
         f"📬 Address:\n<code>{WALLET}</code>\n\n"
-        f"⚠️ The amount <b>received</b> must match <b>exactly</b> (the extra cents identify your payment). "
-        f"If your exchange takes its fee out of the amount, add the fee on top.\n"
+        f"⚠️ The amount <b>received</b> must match <b>exactly</b>"
+        f"{' (the extra cents identify your payment)' if p['amount_micro'] != price else ''}. "
+        f"If your exchange takes its fee out of the amount, add the fee on top. "
+        f"Sending up to 0.99 USDT more is also fine.\n"
         f"⏳ This request is valid for {PAYMENT_TTL_MIN} minutes. Your subscription activates "
         f"automatically once the network confirms the transfer.",
         reply_markup=kb)
