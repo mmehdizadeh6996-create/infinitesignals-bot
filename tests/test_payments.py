@@ -87,7 +87,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payments.price_for("1m", 0, False), (99_000_000, False))
         self.assertTrue(await payments.intro_eligible(1))
         p = await payments.new_payment(1, "1m", payments.intro_pct(), None, 39_000_000)
-        self.assertTrue(39_000_000 < p["amount_micro"] < 40_000_000)
+        self.assertEqual(p["amount_micro"], 39_000_000)  # no other open request, so the round price
         self.txs = [tx(p["amount_micro"], "first")]
         self.assertEqual(await payments.process(Bot()), 1)
         self.assertFalse(await payments.intro_eligible(1))
@@ -102,6 +102,30 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await payments.process(Bot()), 0)
         p["discount_pct"] = 0
         self.assertEqual(await payments.process(Bot()), 1)
+
+
+class ExactAmounts(Payments):
+    async def test_round_price_then_cents_on_collision(self):
+        a = await payments.new_payment(1, "1m", 0, None, 39_000_000)
+        self.assertEqual(a["amount_micro"], 39_000_000)
+        again = await payments.new_payment(1, "1m", 0, None, 39_000_000)
+        self.assertEqual(again["id"], a["id"])  # same person, same request
+        b = await payments.new_payment(2, "1m", 0, None, 39_000_000)
+        self.assertTrue(39_000_000 < b["amount_micro"] < 40_000_000)  # someone else already holds the round price
+
+    async def test_overpay_matches_only_when_unambiguous(self):
+        a = await payments.new_payment(1, "1m", 0, None, 39_000_000)
+        row = self.db.rows[0]
+        self.assertIs(payments._match([row], 39_500_000, now().timestamp()), row)  # +0.50 fee on top
+        self.assertIsNone(payments._match([row], 38_000_000, now().timestamp()))  # underpaid: never
+        self.assertIsNone(payments._match([row], 40_000_000, now().timestamp()))  # more than 0.99 over
+        b = await payments.new_payment(2, "1m", 0, None, 39_000_000)
+        rows = [self.db.rows[0], self.db.rows[1]]
+        two = [dict(self.db.rows[0]), dict(self.db.rows[0], id=99, amount_micro=39_010_000, user_id=3)]
+        self.assertIsNone(payments._match(two, 39_500_000, now().timestamp()))  # could be either: leave it
+        # exact amount still wins when two requests are open
+        self.assertEqual(payments._match(rows, b["amount_micro"], now().timestamp())["id"], b["id"])
+        self.assertEqual(payments._match(rows, 39_000_000, now().timestamp())["id"], a["id"])
 
 
 if __name__ == "__main__":

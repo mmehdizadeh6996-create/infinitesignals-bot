@@ -50,9 +50,13 @@ async def new_payment(uid: int, plan: str, pct: int = 0, promo: str | None = Non
         for p in rows:
             if (p["status"] == "pending" and p["user_id"] == uid and p["plan"] == plan
                     and p["promo_code"] == promo and p["discount_pct"] == pct
-                    and p["created_at"] > reuse_after and 0 < p["amount_micro"] - base < 1_000_000):
+                    and p["created_at"] > reuse_after and 0 <= p["amount_micro"] - base < 1_000_000):
                 return p
         taken = {p["amount_micro"] for p in rows}
+        # Prefer the round price itself when no other person's request could be confused with it
+        # (the user's own older requests are fine: they are the same person).
+        if base not in {p["amount_micro"] for p in rows if p["user_id"] != uid}:
+            return await db.create_payment(uid, plan, base, promo, pct)
         # whole cents first; four decimals only if all 99 cent amounts are taken
         for step, count in ((10_000, 99), (100, 9999)):
             free = [a for a in (base + i * step for i in range(1, count + 1)) if a not in taken]
@@ -92,10 +96,18 @@ def _window_s(p) -> int:
     return (DISCOUNT_GRACE_HOURS if p["discount_pct"] else PAYMENT_GRACE_HOURS) * 3600
 
 
+OVERPAY_TOLERANCE = 990_000  # a transfer up to 0.99 USDT above the request still counts (e.g. fees added on top)
+
+
 def _match(rows, value: int, ts: float):
-    fits = [p for p in rows if p["amount_micro"] == value
-            and -120 <= ts - p["created_at"].timestamp() <= _window_s(p)]
-    return max(fits, key=lambda p: (p["status"] == "pending", p["created_at"]), default=None)
+    """An exact amount wins. Otherwise an overpayment (up to OVERPAY_TOLERANCE) is accepted only when
+    exactly one open request could be meant; an ambiguous one is left for a human to resolve."""
+    fits = [p for p in rows if -120 <= ts - p["created_at"].timestamp() <= _window_s(p)]
+    exact = [p for p in fits if p["amount_micro"] == value]
+    if exact:
+        return max(exact, key=lambda p: (p["status"] == "pending", p["created_at"]))
+    near = [p for p in fits if 0 < value - p["amount_micro"] <= OVERPAY_TOLERANCE]
+    return near[0] if len(near) == 1 else None
 
 
 async def _notify(bot, chat, text):
