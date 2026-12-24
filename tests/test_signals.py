@@ -46,3 +46,20 @@ class Rules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExitProfile(unittest.TestCase):
+    def test_safe_profile_levels_and_old_signal_candles(self):
+        import importlib, os, sys
+        os.environ["SIGNAL_PROFILE"] = "safe"
+        for m in ("config", "tracking"):
+            sys.modules.pop(m, None)
+        import config, tracking
+        self.assertEqual((config.TP1_R, config.TP2_R), (1.0, 1.5))
+        sig = dict(symbol="X", side="SHORT", entry=100.0, sl=102.0, tp1=98, tp2=97, score=7)
+        out = tracking.refresh_entry(sig, 100.0)
+        self.assertAlmostEqual(out["tp1"], 98.0)
+        self.assertAlmostEqual(out["tp2"], 97.0)
+        os.environ.pop("SIGNAL_PROFILE")
+        for m in ("config", "tracking"):
+            sys.modules.pop(m, None)

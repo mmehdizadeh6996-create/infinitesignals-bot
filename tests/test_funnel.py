@@ -19,15 +19,15 @@ class FunnelText(unittest.TestCase):
         self.assertEqual(funnel.results_text([]), "")
 
     def test_progress_net_r(self):
-        s = dict(issued=6, tp2=2, be=1, sl=2, open=1)
+        s = dict(issued=6, tp2=2, be=1, sl=2, open=1, r_win=6.0)
         t = funnel.progress_text(s, 1)
         self.assertIn("<b>6</b> signals", t)
-        self.assertIn("+4R", t)  # 3*2 - 2
+        self.assertIn("+4.0R", t)  # 6 - 2
         self.assertNotIn("plan below", t)
         self.assertIn("plan below", funnel.progress_text(s, 2))
 
     def test_progress_no_closed_has_no_net(self):
-        t = funnel.progress_text(dict(issued=2, tp2=0, be=0, sl=0, open=2), 1)
+        t = funnel.progress_text(dict(issued=2, tp2=0, be=0, sl=0, open=2, r_win=0), 1)
         self.assertNotIn("Net on closed", t)
 
     def test_guide_mentions_trc20_and_exact_amount(self):
