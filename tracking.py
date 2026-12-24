@@ -9,6 +9,8 @@ OKX = "https://www.okx.com"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 
 MAX_PER_SCAN = 2      # new signals per scan, so the daily quota is spread out
+from config import TP1_R, TP2_R
+
 MAX_RUN = 0.25        # skip if price already ran this fraction of R toward the targets
 MAX_AGAINST = 0.5     # skip if price moved this fraction of R against the setup
 ZONE = 0.15           # entry zone half-width, as a fraction of R
@@ -43,8 +45,8 @@ def refresh_entry(sig: dict, live: float | None):
     out.update(
         entry=live,
         sl=live - sign * risk,
-        tp1=live + sign * 1.5 * risk,
-        tp2=live + sign * 3.0 * risk,
+        tp1=live + sign * TP1_R * risk,
+        tp2=live + sign * TP2_R * risk,
         ref_entry=sig["entry"],
     )
     if out["sl"] <= 0:
@@ -65,7 +67,10 @@ async def candles_since(session: aiohttp.ClientSession, inst: str, created_at, n
     signal's lifetime. Finer bars for young signals, coarser for old ones."""
     now = now or dt.datetime.now(dt.timezone.utc)
     age_h = max(0.0, (now - created_at).total_seconds() / 3600)
-    bar, bar_ms = ("1m", 60_000) if age_h <= 4.5 else ("5m", 300_000) if age_h <= 22 else ("15m", 900_000)
+    # 300 candles is the API cap, so old signals need coarser bars to still reach back to their start
+    # (e.g. after downtime): 15m covers ~70h, 1H covers 12 days.
+    bar, bar_ms = (("1m", 60_000) if age_h <= 4.5 else ("5m", 300_000) if age_h <= 22
+                   else ("15m", 900_000) if age_h <= 70 else ("1H", 3_600_000))
     limit = max(5, min(300, int(age_h * 3600_000 / bar_ms) + 3))
     async with session.get(
         f"{OKX}/api/v5/market/candles",

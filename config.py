@@ -26,6 +26,10 @@ MAX_DAILY_SIGNALS = int(os.getenv("MAX_DAILY_SIGNALS", "2"))  # max signals per 
 MIN_SCORE = int(os.getenv("MIN_SCORE", "6"))  # minimum score out of 8
 SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "900"))  # seconds
 SL_ATR = float(os.getenv("SL_ATR", "2.0"))  # stop distance in ATRs; targets scale with it
+# Exit profile: "balanced" (TP1 1.5R / TP2 3R, best expectancy in backtests) or
+# "safe" (TP1 1R / TP2 1.5R: more signals reach a target, lower average result).
+SIGNAL_PROFILE = os.getenv("SIGNAL_PROFILE", "balanced").lower()
+TP1_R, TP2_R = (1.0, 1.5) if SIGNAL_PROFILE == "safe" else (1.5, 3.0)
 BTC_FILTER = os.getenv("BTC_FILTER", "1") != "0"  # only trade in the direction of the BTC 4H trend
 SYMBOL_COOLDOWN_HOURS = 12
 SIGNAL_MAX_AGE_HOURS = 72

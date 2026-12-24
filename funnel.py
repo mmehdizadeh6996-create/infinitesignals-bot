@@ -56,7 +56,7 @@ def guide_text() -> str:
 
 
 # ---------------------------------------------------------------- recent results
-_LABEL = {"tp2": ("🏆", "+3R"), "tp1_be": ("🟡", "0R"), "sl": ("❌", "−1R")}
+_LABEL = {"tp1_be": ("🟡", "0R"), "sl": ("❌", "−1R")}
 
 
 def results_text(rows) -> str:
@@ -64,14 +64,17 @@ def results_text(rows) -> str:
         return ""
     lines = []
     for r in rows:
-        icon, r_ = _LABEL.get(r["status"], ("•", ""))
+        if r["status"] == "tp2":
+            icon, r_ = "🏆", f"+{r['r2'] if 'r2' in r.keys() else 3:g}R"
+        else:
+            icon, r_ = _LABEL.get(r["status"], ("•", ""))
         lines.append(f"{icon} {html.escape(r['symbol'])}/USDT {r['side']}  {r_}")
     return "📋 <b>Our latest closed signals</b> (wins and losses)\n" + "\n".join(lines) + "\n\nFull record: /stats"
 
 
 async def recent_results(n: int = 5) -> str:
     rows = await db.pool.fetch(
-        "SELECT symbol, side, status FROM signals WHERE status IN ('tp2','tp1_be','sl') "
+        "SELECT symbol, side, status, round((abs(tp2-entry)/nullif(abs(entry-sl),0))::numeric, 1)::float r2 FROM signals WHERE status IN ('tp2','tp1_be','sl') "
         "ORDER BY closed_at DESC NULLS LAST, id DESC LIMIT $1", n)
     return results_text(rows)
 
@@ -185,7 +188,8 @@ async def pay_reminders(bot) -> int:
 Q_PROGRESS = (
     "SELECT count(*) issued, count(*) FILTER (WHERE s.status = 'tp2') tp2, "
     "count(*) FILTER (WHERE s.status = 'tp1_be') be, count(*) FILTER (WHERE s.status = 'sl') sl, "
-    "count(*) FILTER (WHERE s.status IN ('open', 'tp1')) open "
+    "count(*) FILTER (WHERE s.status IN ('open', 'tp1')) open, "
+    "coalesce(sum(abs(s.tp2-s.entry)/nullif(abs(s.entry-s.sl),0)) FILTER (WHERE s.status = 'tp2'), 0) r_win "
     "FROM signals s JOIN users u ON u.id = $1 WHERE s.created_at >= u.joined_at")
 STAGE_DUE = {
     1: ("SELECT id FROM users WHERE coalesce(nudge_stage, 0) = 0 AND joined_at + interval '3 days' <= now() "
@@ -204,7 +208,7 @@ def progress_text(s, stage: int) -> str:
             f"🏆 Reached Target 2: {s['tp2']}\n🟡 Break-even after Target 1: {s['be']}\n"
             f"❌ Stopped out: {s['sl']}\n⏳ Still open: {s['open']}")
     if closed:
-        body += f"\nNet on closed signals: <b>{3 * s['tp2'] - s['sl']:+d}R</b>"
+        body += f"\nNet on closed signals: <b>{float(s['r_win']) - s['sl']:+.1f}R</b>"
     tail = ("\n\nLosses are part of trading, which is why every signal has a stop-loss. "
             "Size each trade with /risk. Full record: /stats") if stage == 1 else (
             "\n\nKeep your access without a gap: pick a plan below. Full record: /stats")

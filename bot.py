@@ -23,7 +23,7 @@ import wake
 import tracking
 from config import (CHANNEL_URL, ADMIN_IDS, BOT_TOKEN, BTC_FILTER, SUPPORT_USERNAME, MAX_DAILY_SIGNALS, MIN_SCORE, PAYMENT_TTL_MIN, PLANS,
                     SCAN_INTERVAL, SIGNAL_MAX_AGE_HOURS, SYMBOL_COOLDOWN_HOURS, SYMBOLS,
-                    TRIAL_DAYS, WALLET)
+                    TRIAL_DAYS, TP1_R, TP2_R, WALLET)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("infinitesignals")
@@ -162,9 +162,9 @@ async def how(m: Message):
         "🧭 <b>How these signals work</b>\n\n"
         "• They come from fixed technical rules (trend, MACD, RSI, volume) on 1H and 4H charts." + market + "\n"
         "• <b>R</b> is what you risk on one trade: the distance from entry to stop.\n"
-        "• Target 1 is +1.5R, Target 2 is +3R. After Target 1, the stop moves to entry.\n"
-        "• <b>Expect more stopped trades than full winners.</b> Long losing streaks happen. The method only "
-        "works if the +3R winners outweigh them, and that is not guaranteed.\n"
+        f"• Target 1 is +{TP1_R:g}R, Target 2 is +{TP2_R:g}R. After Target 1, the stop moves to entry.\n"
+        f"• <b>Expect stopped trades.</b> Long losing streaks happen. The method only "
+        f"works if the winners outweigh the losses, and that is not guaranteed.\n"
         "• Risk the same small amount (1% or less) on every signal. Use /risk to size a position.\n\n" + DISCLAIMER)
 
 
@@ -320,6 +320,9 @@ STATS_SQL = (
     "count(*) FILTER (WHERE status IN ('open','tp1')) open, "
     "count(*) FILTER (WHERE status='tp2' AND closed_at > now() - interval '30 days') tp2_30, "
     "count(*) FILTER (WHERE status='sl' AND closed_at > now() - interval '30 days') sl_30, "
+    "coalesce(sum(abs(tp2-entry)/nullif(abs(entry-sl),0)) FILTER (WHERE status='tp2'),0) r_win, "
+    "coalesce(sum(abs(tp2-entry)/nullif(abs(entry-sl),0)) FILTER (WHERE status='tp2' "
+    "AND closed_at > now() - interval '30 days'),0) r_win_30, "
     "min(created_at) since FROM signals")
 
 
@@ -327,20 +330,20 @@ def stats_text(s) -> str:
     closed = s["tp2"] + s["be"] + s["sl"]
     rate = f"{s['tp2'] / closed * 100:.0f}%" if closed else "—"
     first = f"{(s['tp2'] + s['be']) / closed * 100:.0f}%" if closed else "—"
-    net = 3 * s["tp2"] - s["sl"]
+    net = float(s["r_win"]) - s["sl"]
     per = f"{net / closed:+.2f}R" if closed else "—"
     since = f" since {s['since']:%Y-%m-%d}" if s["since"] else ""
     return (
         f"📈 <b>Performance</b>{since}\n\n"
-        f"🏆 Target 2 hit (+3R): {s['tp2']}\n"
+        f"🏆 Target 2 hit: {s['tp2']}\n"
         f"🟡 Break-even after Target 1 (0R): {s['be']}\n"
         f"❌ Stopped out (−1R): {s['sl']}\n"
         f"⌛️ Expired (not counted in R): {s['expired']}\n"
         f"⏳ Open: {s['open']}\n\n"
         f"🎯 Reached Target 2: {rate}\n"
         f"🛡 Reached Target 1 or better: {first}\n"
-        f"📐 Net result: <b>{net:+d}R</b> ({per} per closed signal)\n"
-        f"🗓 Last 30 days: {3 * s['tp2_30'] - s['sl_30']:+d}R\n\n"
+        f"📐 Net result: <b>{net:+.1f}R</b> ({per} per closed signal)\n"
+        f"🗓 Last 30 days: {float(s['r_win_30']) - s['sl_30']:+.1f}R\n\n"
         "Measured from the entry price in each signal, before fees and slippage. "
         "Past results do not guarantee future results. /how explains R.")
 

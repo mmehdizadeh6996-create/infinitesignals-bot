@@ -1,7 +1,7 @@
 import asyncio
 import math
 import aiohttp
-from config import SL_ATR
+from config import SL_ATR, TP1_R, TP2_R
 
 OKX = "https://www.okx.com"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
@@ -162,7 +162,7 @@ def analyze(sym: str, c1, c4):
         "side": side,
         "entry": price,
         "sl": price - sign * risk,
-        "tp1": price + sign * risk * 1.5,
-        "tp2": price + sign * risk * 3.0,
+        "tp1": price + sign * risk * TP1_R,
+        "tp2": price + sign * risk * TP2_R,
         "score": score,
     }
